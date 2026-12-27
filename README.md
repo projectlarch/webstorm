@@ -69,6 +69,8 @@ has no release for it, the workflow builds both architectures and publishes `v<W
 with the AppImages, their `.zsync` files and `SHA256SUMS`. Packaging fixes are published by running the
 workflow by hand with **force**, which overwrites the current release's files.
 
+The 3 newest releases are kept; older ones are deleted, with their tags, after a new one is published.
+
 The AppImages carry update information
 (`gh-releases-zsync|projectlarch|webstorm|latest|WebStorm-*-<arch>.AppImage.zsync`) for AppImage updaters.
 

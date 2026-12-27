@@ -127,3 +127,18 @@ jobs:
               --title "WebStorm $VERSION" \
               --notes "WebStorm $VERSION packaged as an AppImage, from JetBrains' official Linux builds. Unofficial; not affiliated with JetBrains. What's new: https://www.jetbrains.com/webstorm/whatsnew/"
           fi
+
+      # Only reached once the new release is fully published. Drafts and tags that aren't
+      # v<version> are left alone. Sawmill only needs the newest; the others allow a rollback.
+      - name: Keep the 3 newest releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: 3
+        run: |
+          old=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,isDraft,publishedAt \
+            --jq '[.[] | select((.isDraft | not) and (.tagName | test("^v[0-9]+([.][0-9]+)+$")))]
+                  | sort_by(.publishedAt) | reverse | .[env.KEEP | tonumber:] | .[].tagName')
+          for tag in $old; do
+            echo "deleting old release $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
