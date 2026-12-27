@@ -1,0 +1,29 @@
+#!/bin/sh
+# Entry point of the WebStorm AppImage.
+#
+#   any name (webstorm, WebStorm-2026.3.2-x86_64.AppImage, ...) -> WebStorm
+#
+# All arguments are passed through: a folder or file to open, "diff a b", "--wait file", ...
+
+HERE=$(dirname "$(readlink -f "$0")")
+
+# The AppImage runtime's variables would reach the IDE's terminal and everything it runs.
+# An inherited ARGV0 is harmful there: zsh gives it to every command it starts as argv[0].
+unset ARGV0 APPDIR APPIMAGE OWD
+
+# Restarting (after installing a plugin, for example): WebStorm normally leaves a helper
+# behind that starts it again, but the AppImage is unmounted once WebStorm exits, taking
+# the helper's files with it. In this mode WebStorm exits with the given code instead and
+# is started again here, while this script keeps the AppImage mounted. So no exec.
+RESTART=88
+export IDEA_RESTART_VIA_EXIT_CODE=$RESTART
+
+# WebStorm brings its own Java runtime and finds everything relative to this launcher.
+"$HERE/opt/webstorm/bin/webstorm" "$@"
+status=$?
+while [ "$status" -eq "$RESTART" ]; do
+  # without the arguments: WebStorm reopens its projects itself
+  "$HERE/opt/webstorm/bin/webstorm"
+  status=$?
+done
+exit "$status"

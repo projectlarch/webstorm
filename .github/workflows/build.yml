@@ -1,0 +1,129 @@
+name: Build
+
+# Daily: if JetBrains' newest stable WebStorm has no release here yet, build AppImages for
+# x86_64 and aarch64 and publish them as release v<WebStorm version>, e.g. v2026.3.2.
+# If it is already released, nothing is built.
+#
+# Run it by hand (Actions → Build → Run workflow) for the same check, or tick "force" to
+# rebuild the current version and overwrite that release's files (packaging fixes). There
+# are no v2026.3.2.1-style rebuild tags: JetBrains uses such versions itself (2026.3.0.1).
+on:
+  schedule:
+    - cron: '7 5 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild and overwrite the release even if it already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare the newest WebStorm with this repository's releases
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          version=$(sh latest-version.sh)
+          # An API failure stops the job here instead of looking like "not released yet"
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName')
+          build=true
+          if printf '%s\n' "$tags" | grep -qxF "v$version" && [ "$FORCE" != "true" ]; then
+            build=false
+          fi
+          echo "newest WebStorm: $version, build: $build"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsync librsvg2-bin file
+
+      - name: Build the AppImage
+        env:
+          WEBSTORM_VERSION: ${{ needs.check.outputs.version }}
+        run: ./build.sh
+
+      - name: Smoke test
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          app=$(ls "$PWD"/dist/*.AppImage)
+          mkdir -p links
+          ln -sf "$app" links/webstorm
+          # by its command name and by its own file name
+          ./links/webstorm --version | tee version.txt
+          grep -qxF "WebStorm $VERSION" version.txt
+          "$app" --version | grep -qxF "WebStorm $VERSION"
+          # .DirIcon may be a symlink to webstorm.png, so extract both
+          "$app" --appimage-extract .DirIcon >/dev/null
+          "$app" --appimage-extract webstorm.png >/dev/null
+          file -L squashfs-root/.DirIcon | grep -q 'PNG image data, 256 x 256'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AppImage-${{ matrix.arch }}
+          path: dist
+          if-no-files-found: error
+          compression-level: 0   # already compressed
+          retention-days: 1      # over 1 GB each; the release keeps them
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: AppImage-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          cd dist
+          sha256sum *.AppImage *.zsync > SHA256SUMS
+          ls -la
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" *.AppImage *.zsync SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "v$VERSION" *.AppImage *.zsync SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+              --title "WebStorm $VERSION" \
+              --notes "WebStorm $VERSION packaged as an AppImage, from JetBrains' official Linux builds. Unofficial; not affiliated with JetBrains. What's new: https://www.jetbrains.com/webstorm/whatsnew/"
+          fi

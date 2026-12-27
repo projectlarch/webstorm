@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=WebStorm
+GenericName=JavaScript and TypeScript IDE
+Comment=JavaScript and TypeScript IDE by JetBrains
+Exec=webstorm %f
+Icon=webstorm
+Terminal=false
+StartupNotify=true
+StartupWMClass=jetbrains-webstorm
+Categories=Development;IDE;
+Keywords=javascript;typescript;react;vue;angular;node;html;css;jetbrains;
